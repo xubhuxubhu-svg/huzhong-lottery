@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7d0b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="胡中頭獎">
+<title>胡中頭獎</title>
+<meta name="claude:search" content="紅金財神風格的台灣彩券統計與命理選號網頁。可查看威力彩、大樂透、今彩539、樂合彩、3星彩與4星彩近十年開獎紀錄，勾選年月統計熱門與冷門號碼。輸入姓名生辰後，結合八字、五行、生肖、紫微、易經、姓名學與當日流日產生趣味選號報告。">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-tc@5/900.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-tc@5/700.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="coinRain" aria-hidden="true"></canvas>
+
+<header class="hero">
+  <div class="hero-inner">
+    <div class="god-wrap" aria-hidden="true">
+      <svg class="bagua" viewBox="0 0 200 200" id="baguaRing"></svg>
+      <svg class="god" viewBox="0 0 200 220" id="caishen"></svg>
+    </div>
+    <div class="title-wrap">
+      <div class="title-sub">財神降臨・財運亨通</div>
+      <h1 class="title"><span class="dollar">$</span>胡中頭獎<span class="dollar">$</span></h1>
+      <div class="title-sub2" id="todayLine">　</div>
+    </div>
+  </div>
+  <div class="ingots" aria-hidden="true"></div>
+</header>
+
+<div id="demoBanner" class="demo-banner" hidden>預覽模式：目前顯示的是「示範開獎資料」，並非真實開獎號碼。放上雲端主機後，會自動改抓台灣彩券官網的真實資料。</div>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="fate" class="on"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.2L21 9l-5 4.4L17.4 20 12 16.7 6.6 20 8 13.4 3 9l6.4-.8z"/></svg><span>財神選號</span></button>
+  <button data-tab="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg><span>號碼統計</span></button>
+  <button data-tab="records"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4h8v2H8zm0 4h8v2H8zm0 4h5v2H8z"/></svg><span>開獎紀錄</span></button>
+  <button data-tab="people"><svg viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm-8 9c0-4 3.6-7 8-7s8 3 8 7z"/></svg><span>家人命盤</span></button>
+</nav>
+
+<main id="main">
+  <section id="page-fate" class="page on"></section>
+  <section id="page-stats" class="page"></section>
+  <section id="page-records" class="page"></section>
+  <section id="page-people" class="page"></section>
+</main>
+
+<footer class="foot">
+  <div>開獎資料來源：台灣彩券官方網站</div>
+  <div>命理選號僅供娛樂參考，開獎結果完全隨機。購買彩券請量力而為。</div>
+  <div class="credit">製作　Eric Hu</div>
+</footer>
+
+<div id="modal" class="modal" hidden><div class="modal-box" id="modalBox"></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="lib/lunar.js"></script>
+<script src="lib/iztro.min.js"></script>
+<script src="lib/kangxi.js"></script>
+<script src="js/fate.js"></script>
+<script src="js/data.js"></script>
+<script src="js/art.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
