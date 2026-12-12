@@ -37,9 +37,13 @@ async function fetchMonth(game, ym) {
 
   const url = `${BASE}/${g.url}?period&month=${ym}&pageNum=1&pageSize=50`;
   let lastErr;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' } });
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 12000);
+      let res;
+      try { res = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36', Accept: 'application/json', Referer: 'https://www.taiwanlottery.com/', Origin: 'https://www.taiwanlottery.com' } }); }
+      finally { clearTimeout(timer); }
       if (!res.ok) throw new Error('官網回應 ' + res.status);
       const j = await res.json();
       const list = (j.content && j.content[g.key]) || [];
@@ -68,15 +72,16 @@ async function fetchMonth(game, ym) {
 async function fetchMonths(game, months) {
   const out = {};
   const errors = [];
+  let reason = '';
   let idx = 0;
   async function worker() {
     while (idx < months.length) {
       const m = months[idx++];
-      try { out[m] = await fetchMonth(game, m); } catch (e) { errors.push(m); }
+      try { out[m] = await fetchMonth(game, m); } catch (e) { errors.push(m); reason = e.name === 'AbortError' ? '官網沒有回應（逾時）' : String(e.message || e); }
     }
   }
   await Promise.all([worker(), worker(), worker(), worker()]);
-  return { months: out, errors };
+  return { months: out, errors, reason };
 }
 
 const MIME = {
@@ -95,6 +100,18 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/api/ping') return send(res, 200, { ok: true, month: curMonth() });
+
+    // 連線診斷：在瀏覽器打開 /api/test 可看主機能不能連到官網
+    if (u.pathname === '/api/test') {
+      const t0 = Date.now();
+      try {
+        cache.delete('super:' + curMonth());
+        const d = await fetchMonth('super', curMonth());
+        return send(res, 200, { 結果: '成功', 花費毫秒: Date.now() - t0, 本月威力彩期數: d.length, 最新一期: d[0] || null });
+      } catch (e) {
+        return send(res, 200, { 結果: '失敗', 花費毫秒: Date.now() - t0, 原因: e.name === 'AbortError' ? '官網沒有回應（逾時）' : String(e.message || e) });
+      }
+    }
 
     // 例：/api/draws?game=super&months=2025-01,2025-02
     if (u.pathname === '/api/draws') {

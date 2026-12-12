@@ -137,6 +137,24 @@
     七殺: '將星，衝勁十足，敢於冒險，偏財運爆發力強。', 破軍: '耗星，破舊立新，財運大起大落，宜見好就收。',
   };
 
+  // ===== 奇門遁甲（排盤工具：qimen-dunjia，拆補法）=====
+  const QM_NUM = { 坎: 1, 坤: 2, 震: 3, 巽: 4, 中: 5, 乾: 6, 兌: 7, 艮: 8, 離: 9 };
+  const QM_DIR = { 巽: '東南', 離: '南', 坤: '西南', 震: '東', 中: '中央', 兌: '西', 艮: '東北', 坎: '北', 乾: '西北' };
+  const QM_WX = { 巽: '木', 離: '火', 坤: '土', 震: '木', 中: '土', 兌: '金', 艮: '土', 坎: '水', 乾: '金' };
+  const GOOD_DOOR = ['開門', '休門', '生門'];
+  const GOOD_GOD = ['值符', '太陰', '六合', '九天', '九地'];
+  function qimen(y, m, d, h) {
+    if (!window.Qimen) return null;
+    const p2 = (x) => String(x).padStart(2, '0');
+    const o = Qimen.chartToObject(Qimen.generateChartByDatetime(`${y}${p2(m)}${p2(d)}${p2(h)}`));
+    const cells = o.方位.map((gua, i) => ({ gua, num: QM_NUM[gua], dir: QM_DIR[gua], wx: QM_WX[gua], god: o.八神[i] || '', star: o.九星[i] || '', door: o.天門[i] || '', tian: o.天盤[i] || '', di: o.地盤[i] || '' }));
+    const find = (f) => cells.find(f) || null;
+    const sheng = find((c) => c.door === '生門');
+    const score = sheng ? (GOOD_GOD.includes(sheng.god) ? 2 : 0) + (['戊', '乙', '丙', '丁'].includes(sheng.tian) ? 1 : 0) + (['天心', '天任', '天輔', '天禽'].includes(sheng.star) ? 1 : 0) : 0;
+    return { yy: o.陰陽, ju: o.局數, jq: o.節氣, yuan: o.三元, zhifu: o.值符, zhishi: o.值使, zfGong: o.值符落宮, zsGong: o.值使落宮, time: o.時柱, day: o.日柱,
+      cells, sheng, kai: find((c) => c.door === '開門'), wu: find((c) => c.tian === '戊'), zf: find((c) => c.gua === o.值符落宮), score };
+  }
+
   // ===== 工具 =====
   function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -266,7 +284,9 @@
       }
     }
 
-    return { p, solar, lunar, hasTime, pillars, dayGan: raw[2][0], me, power, pct, count, missing, strength, ratio, yong, xi, ji, zodiac, yearZhi, ziwei, yijing, name };
+    let qm = null;
+    if (hasTime && window.Qimen) { try { qm = qimen(solar.getYear(), solar.getMonth(), solar.getDay(), Number(p.time.split(':')[0])); } catch (e) { qm = null; } }
+    return { qimen: qm, p, solar, lunar, hasTime, pillars, dayGan: raw[2][0], me, power, pct, count, missing, strength, ratio, yong, xi, ji, zodiac, yearZhi, ziwei, yijing, name };
   }
 
   // ===== 推算日（今天）的干支 =====
@@ -370,6 +390,20 @@
       if (!zero) { add(F(y.upper * 10 + y.lower), 1.2, `卦數${y.upper}${y.lower}`, 'yijing'); add(F(y.lower * 10 + y.upper), 0.8, `卦數${y.lower}${y.upper}`, 'yijing'); }
       elemBonus(y.upWx, 0.5, `${y.upName}卦屬${y.upWx}`, 'yijing');
     }
+    if (methods.qimen && t.qimen) {
+      const q = t.qimen;
+      if (q.sheng) {
+        add(F(q.sheng.num), 2.0, `奇門生門落${q.sheng.gua}宮`, 'qimen');
+        elemBonus(q.sheng.wx, 0.7, `生門屬${q.sheng.wx}`, 'qimen');
+        if (!zero) add(F(q.sheng.num * 10 + q.ju), 1.0, `生門${q.sheng.num}配${q.ju}局`, 'qimen');
+      }
+      if (q.wu) add(F(q.wu.num), 1.4, `財星戊落${q.wu.gua}宮`, 'qimen');
+      if (q.zf) add(F(q.zf.num), 1.1, `值符落${q.zf.gua}宮`, 'qimen');
+      if (q.kai) add(F(q.kai.num), 0.8, `開門落${q.kai.gua}宮`, 'qimen');
+      add(F(q.ju), 1.3, `${q.yy}遁${q.ju}局`, 'qimen');
+      if (opt.pos !== undefined && q.sheng) add(F([q.sheng.num, q.ju, q.wu ? q.wu.num : 5, q.zf ? q.zf.num : 1][opt.pos]), 1.0, '奇門定位', 'qimen');
+      if (c.qimen && c.qimen.sheng) add(F(c.qimen.sheng.num), 1.0, `本命生門${c.qimen.sheng.gua}宮`, 'qimen');
+    }
     if (methods.name && c.name && c.name.grids) {
       c.name.grids.forEach((g) => {
         const w = g.k === '總格' ? 1.8 : g.k === '人格' ? 1.6 : 1.1;
@@ -421,8 +455,8 @@
     return out;
   }
 
-  const METHOD_LABEL = { bazi: '八字四柱', wuxing: '五行喜用神', zodiac: '生肖', ziwei: '紫微主星', yijing: '易經本命卦', name: '姓名學', today: '今日流日', hot: '歷史熱門', cold: '歷史冷門' };
-  const SET_TITLE = { bazi: '八字本命組', wuxing: '喜用神補運組', zodiac: '生肖貴人組', ziwei: '紫微財星組', yijing: '易經卦象組', name: '姓名吉數組', today: '今日流日組', hot: '熱門追旺組', cold: '冷門回補組' };
+  const METHOD_LABEL = { qimen: '奇門遁甲', bazi: '八字四柱', wuxing: '五行喜用神', zodiac: '生肖', ziwei: '紫微主星', yijing: '易經本命卦', name: '姓名學', today: '今日流日', hot: '歷史熱門', cold: '歷史冷門' };
+  const SET_TITLE = { qimen: '奇門生門組', bazi: '八字本命組', wuxing: '喜用神補運組', zodiac: '生肖貴人組', ziwei: '紫微財星組', yijing: '易經卦象組', name: '姓名吉數組', today: '今日流日組', hot: '熱門追旺組', cold: '冷門回補組' };
 
   // 產生建議號碼
   // game: {range, pick, zero(數字型), digits, second:{range,pick}}
@@ -434,7 +468,7 @@
     for (let i = 0; i < setCount; i++) {
       const focus = order[i % order.length];
       const boost = focus === 'all' ? null : focus;
-      const title = focus === 'all' ? (i === 0 ? '財神綜合旺財組' : '綜合旺財組 ' + (Math.floor(i / order.length) + 1)) : SET_TITLE[focus];
+      const title = focus === 'all' ? (i === 0 ? '綜合命理組（全部命理合算）' : '綜合命理組 ' + (Math.floor(i / order.length) + 1)) : SET_TITLE[focus];
       let mainNums, secondNums = null, reasons = {};
       if (game.digits) {
         mainNums = [];
@@ -465,5 +499,20 @@
     return sets;
   }
 
-  window.Fate = { hexagram, TRI, TRI_WX, LIUHE, SANHE, chart, dayInfo, todayLuck, recommend, scoreNumbers, charInfo, METHOD_LABEL, WX, WX_COLOR, WX_TRAIT, STAR_MEAN, STAR_WX, TRI_SYM, SX, ZHI, GAN, tailWx, relName, KE, SHENG, SHENG_ME, KE_ME, hashStr, rng, zodiacNums };
+  // 刮刮樂幸運票號（0 ～ max）
+  function scratch(c, t, methods, max, count, seedKey) {
+    const rand = rng(hashStr(seedKey));
+    const S = scoreNumbers(c, t, { N: max, methods });
+    S.nums.unshift(0); S.sc[0] = methods.wuxing && (c.yong === '土' || c.xi.includes('土')) ? 1.5 : 0.5; S.why[0] = { 零為圓滿: 1 };
+    const out = [];
+    const sorted = S.nums.slice().sort((a, b) => S.sc[b] - S.sc[a] || a - b);
+    out.push(sorted[0]);
+    while (out.length < count && out.length < S.nums.length) {
+      const n = pickSet(S, 1, rand, 1.4, new Set(out), 50)[0];
+      if (!out.includes(n)) out.push(n);
+    }
+    return out.map((n) => ({ n, why: topReasons(S.why[n]) }));
+  }
+
+  window.Fate = { qimen, scratch, QM_DIR, GOOD_DOOR, GOOD_GOD, hexagram, TRI, TRI_WX, LIUHE, SANHE, chart, dayInfo, todayLuck, recommend, scoreNumbers, charInfo, METHOD_LABEL, WX, WX_COLOR, WX_TRAIT, STAR_MEAN, STAR_WX, TRI_SYM, SX, ZHI, GAN, tailWx, relName, KE, SHENG, SHENG_ME, KE_ME, hashStr, rng, zodiacNums };
 })();

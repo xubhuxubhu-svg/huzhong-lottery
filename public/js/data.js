@@ -49,13 +49,16 @@
   function load(src) {
     if (mem[src]) return mem[src];
     let o = null;
-    try { o = JSON.parse(localStorage.getItem(KEY(src)) || 'null'); } catch (e) { o = null; }
-    if (!o || o.mode !== mode) o = { mode, months: {}, fetched: {} };
+    if (mode !== 'demo') { try { o = JSON.parse(localStorage.getItem(KEY(src)) || 'null'); } catch (e) { o = null; } }
+    if (!o || !o.months) o = { months: {}, fetched: {} };
+    if (!o.fetched) o.fetched = {};
     mem[src] = o; return o;
   }
   function save(src) {
     if (mode === 'demo') return;
-    try { localStorage.setItem(KEY(src), JSON.stringify(mem[src])); } catch (e) { /* 空間不足時只留在記憶體 */ }
+    const o = mem[src]; if (!o) return;
+    try { localStorage.setItem(KEY(src), JSON.stringify({ months: o.months, fetched: o.fetched, fails: o.fails || [] })); }
+    catch (e) { lastError = '手機儲存空間不足'; }
   }
 
   // 是否需要（重新）抓這個月
@@ -63,21 +66,86 @@
     if (!o.months[ym]) return true;
     const cur = ymOf(now());
     const t = o.fetched[ym] || 0;
-    if (ym === cur) return Date.now() - t > 15 * 60 * 1000;
-    // 上個月：若抓取時間早於下個月 2 號，再抓一次補齊月底
+    if (ym === cur) return Date.now() - t > 10 * 60 * 1000;
     const [y, m] = ym.split('-').map(Number);
-    const after = new Date(y, m, 2).getTime();
-    return t < after;
+    return t < new Date(y, m, 2).getTime(); // 上個月：月底後再補一次
+  }
+  // 完全沒有資料的月份數（第一次使用才需要大量下載）
+  function missingCount(src) {
+    const o = load(src);
+    return allMonths().filter((ym) => !o.months[ym]).length;
   }
 
   async function detect() {
     if (mode !== 'unknown') return mode;
     try {
-      const r = await fetch('api/ping', { cache: 'no-store' });
+      const r = await withTimeout(fetch('api/ping', { cache: 'no-store' }), 8000);
       const j = await r.json();
       mode = j && j.ok ? 'live' : 'demo';
     } catch (e) { mode = 'demo'; }
     return mode;
+  }
+
+  // ---- 抓資料：先試「手機直接連官網」，不行再「經由主機」----
+  const OFFICIAL = 'https://api.taiwanlottery.com/TLCAPIWeB/Lottery/';
+  const OFF = {
+    super: { url: 'SuperLotto638Result', key: 'superLotto638Res', main: 6, special: true },
+    lotto: { url: 'Lotto649Result', key: 'lotto649Res', main: 6, special: true },
+    daily: { url: 'Daily539Result', key: 'daily539Res', main: 5 },
+    s3: { url: '3DHistoryResult', key: 'lotto3DHistoryRes', digits: true },
+    s4: { url: '4DHistoryResult', key: 'lotto4DHistoryRes', digits: true },
+  };
+  let route = null; // direct | server
+  let lastError = '';
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('連線逾時')), ms))]);
+  }
+  function normalize(src, j) {
+    const g = OFF[src];
+    const list = (j && j.content && j.content[g.key]) || [];
+    return list.map((r) => {
+      const d = String(r.lotteryDate || '').slice(0, 10);
+      if (g.digits) return { p: String(r.period), d, n: (r.drawNumberAppear || []).map(Number) };
+      const all = (r.drawNumberSize || []).map(Number);
+      const o = { p: String(r.period), d, n: all.slice(0, g.main).sort((a, b) => a - b) };
+      if (g.special) o.s = all[g.main];
+      return o;
+    }).filter((x) => x.d && x.n.length);
+  }
+  async function directMonth(src, ym) {
+    const r = await withTimeout(fetch(`${OFFICIAL}${OFF[src].url}?period&month=${ym}&pageNum=1&pageSize=50`, { cache: 'no-store' }), 12000);
+    if (!r.ok) throw new Error('官網回應 ' + r.status);
+    return normalize(src, await r.json());
+  }
+  async function pickRoute() {
+    if (route) return route;
+    try { await directMonth('super', ymOf(now())); route = 'direct'; }
+    catch (e) { route = 'server'; }
+    return route;
+  }
+  async function fetchBatch(src, months, onEach) {
+    const out = {}, errs = [];
+    if (route === 'direct') {
+      let i = 0;
+      const worker = async () => {
+        while (i < months.length) {
+          const ym = months[i++];
+          try { out[ym] = await directMonth(src, ym); } catch (e) { errs.push(ym); lastError = '手機直連官網失敗：' + e.message; }
+          onEach && onEach();
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      return { out, errs };
+    }
+    try {
+      const r = await withTimeout(fetch('api/draws?game=' + src + '&months=' + months.join(','), { cache: 'no-store' }), 60000);
+      const j = await r.json();
+      Object.assign(out, j.months || {});
+      (j.errors || []).forEach((e) => errs.push(e));
+      if (j.errors && j.errors.length) lastError = '主機連官網失敗：' + (j.reason || '官網沒有回應');
+    } catch (e) { months.forEach((m) => errs.push(m)); lastError = '主機連線失敗：' + e.message; }
+    months.forEach(() => onEach && onEach());
+    return { out, errs };
   }
 
   // ---- 示範資料（預覽用，非真實開獎）----
@@ -87,12 +155,10 @@
     const rand = Fate.rng(Fate.hashStr('demo' + src + ym));
     const out = []; const last = new Date(y, m, 0).getDate();
     const today = now();
-    let seq = 0;
     for (let d = 1; d <= last; d++) {
       const dt = new Date(y, m - 1, d);
       if (dt > today) break;
       if (!g.days.includes(dt.getDay())) continue;
-      seq++;
       const date = ym + '-' + String(d).padStart(2, '0');
       const pnum = String(y - 1911).padStart(3, '0') + String(Math.floor((dt - new Date(y, 0, 1)) / 86400000 / 7 * g.days.length) + 1).padStart(6, '0');
       if (g.digits) out.push({ p: pnum, d: date, n: Array.from({ length: g.digits }, () => Math.floor(rand() * 10)) });
@@ -120,21 +186,29 @@
         months.forEach((ym) => { if (!o.months[ym]) o.months[ym] = demoMonth(src, ym); });
         return o;
       }
-      const miss = months.filter((ym) => needs(o, ym));
+      await pickRoute();
+      // 新的月份先抓，讓最新開獎最快出現
+      const miss = months.filter((ym) => needs(o, ym)).reverse();
       let done = 0; const fails = [];
+      const step = () => { done++; onProgress && onProgress(done, miss.length); };
       for (let i = 0; i < miss.length; i += 12) {
         const batch = miss.slice(i, i + 12);
-        try {
-          const r = await fetch('api/draws?game=' + src + '&months=' + batch.join(','), { cache: 'no-store' });
-          const j = await r.json();
-          Object.entries(j.months || {}).forEach(([ym, list]) => { o.months[ym] = list; o.fetched[ym] = Date.now(); });
-          (j.errors || []).forEach((e) => fails.push(e));
-        } catch (e) { batch.forEach((b) => fails.push(b)); }
-        done += batch.length;
+        let { out, errs } = await fetchBatch(src, batch, step);
+        // 主機失敗時改試手機直連（反之亦然）
+        if (errs.length === batch.length && i === 0) {
+          const other = route === 'direct' ? 'server' : 'direct';
+          const keep = route; route = other;
+          const r2 = await fetchBatch(src, batch, null);
+          if (r2.errs.length < batch.length) { out = r2.out; errs = r2.errs; } else route = keep;
+        }
+        Object.entries(out).forEach(([ym, list]) => { o.months[ym] = list; o.fetched[ym] = Date.now(); });
+        errs.forEach((e) => fails.push(e));
         save(src);
-        onProgress && onProgress(done, miss.length);
+        if (errs.length === batch.length && i === 0 && !Object.keys(o.months).length) break; // 完全連不上就停
       }
       o.fails = fails;
+      if (!fails.length) lastError = '';
+      save(src);
       return o;
     })();
     try { return await loading[src]; } finally { delete loading[src]; }
@@ -156,7 +230,7 @@
     await detect();
     const o = load(src);
     const cur = ymOf(now()); const pd = new Date(now()); pd.setDate(1); pd.setMonth(pd.getMonth() - 1);
-    [cur, ymOf(pd), ...(o.fails || [])].forEach((ym) => { delete o.fetched[ym]; delete o.months[ym]; });
+    [cur, ymOf(pd), ...(o.fails || [])].forEach((ym) => { delete o.fetched[ym]; });
     return ensure(src, onProgress);
   }
 
@@ -165,7 +239,7 @@
     const g = GAMES[gameId]; const o = load(g.src);
     const list = draws(gameId);
     const last = Math.max(0, ...Object.values(o.fetched || {}));
-    return { latest: list[0] || null, count: list.length, fetched: last, fails: (o.fails || []).length, manual: manual(g.src).length };
+    return { latest: list[0] || null, count: list.length, fetched: last, fails: (o.fails || []).length, manual: manual(g.src).length, route, error: lastError };
   }
 
   // 取得某彩種全部開獎（新到舊）
@@ -234,5 +308,28 @@
     return d;
   }
 
-  window.LotteryData = { RULES, SOURCES, manual, addManual, delManual, refresh, status, GAMES, ORDER, ensure, draws, filterDraws, stats, ranking, nextDraw, detect, firstYear, getMode: () => mode, allMonths };
+    // ---- 自動偵測新開獎：開獎日晚上 21:00 之後，若還沒有今天的資料就自動更新 ----
+  function expectedLatest(gameId) {
+    const g = GAMES[gameId]; const d = new Date(now());
+    if (d.getHours() < 21) d.setDate(d.getDate() - 1);
+    for (let i = 0; i < 8; i++) { if (g.days.includes(d.getDay())) break; d.setDate(d.getDate() - 1); }
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  async function autoCheck() {
+    await detect(); if (mode !== 'live') return [];
+    const news = [];
+    for (const src of ['super', 'lotto', 'daily', 's3', 's4']) {
+      const gid = src; const o = load(src);
+      if (!Object.keys(o.months).length) continue; // 尚未第一次下載的不在背景大量抓
+      const before = draws(gid)[0];
+      if (before && before.d >= expectedLatest(gid)) continue;
+      delete o.fetched[ymOf(now())];
+      await ensure(src);
+      const after = draws(gid)[0];
+      if (after && (!before || after.p !== before.p)) news.push({ game: gid, rec: after });
+    }
+    return news;
+  }
+
+  window.LotteryData = { autoCheck, missingCount, RULES, SOURCES, manual, addManual, delManual, refresh, status, GAMES, ORDER, ensure, draws, filterDraws, stats, ranking, nextDraw, detect, firstYear, getMode: () => mode, allMonths };
 })();

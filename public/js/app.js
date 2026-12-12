@@ -17,7 +17,7 @@
     tab: 'fate',
     stats: { game: 'super', years: YEARS.slice(), months: MONTHS.slice(), top: 6, mode: 'merge', special: false },
     rec: { game: 'super', year: thisYear, month: 0 },
-    fate: { pid: null, game: 'super', multi: 3, dateMode: 'today', methods: { bazi: true, wuxing: true, zodiac: true, ziwei: true, yijing: true, name: true, today: true, hot: true, cold: false }, win: 100, sets: 5 },
+    fate: { pid: null, game: 'super', multi: 3, dateMode: 'today', methods: { bazi: true, wuxing: true, zodiac: true, ziwei: true, yijing: true, name: true, qimen: true, today: true }, win: 100, sets: 5, face: 0, scMax: 99 },
   };
   let S;
   try { S = JSON.parse(localStorage.getItem('hz_settings') || 'null'); } catch (e) { S = null; }
@@ -53,12 +53,19 @@
   })();
 
   // ===== 分頁切換 =====
+  // 每個分頁只在第一次或資料有變動時重畫，切換時保留畫面與捲動位置
+  const rendered = {}, dirty = {}, scrollPos = {};
+  function markDirty(...tabs) { tabs.forEach((t) => (dirty[t] = true)); }
   function setTab(tab, first) {
+    if (!first) scrollPos[S.tab] = window.scrollY;
     S.tab = tab; saveS();
     $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     $$('.page').forEach((p) => p.classList.toggle('on', p.id === 'page-' + tab));
-    render(tab);
-    if (!first && innerWidth < 900) window.scrollTo({ top: $('#main').offsetTop - 10, behavior: 'smooth' });
+    if (!rendered[tab] || dirty[tab]) { rendered[tab] = true; dirty[tab] = false; render(tab); }
+    if (!first) {
+      const y = scrollPos[tab] !== undefined ? scrollPos[tab] : (innerWidth < 900 ? $('#main').offsetTop - 10 : 0);
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }
   }
   $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
   function render(tab) { ({ fate: renderFate, stats: renderStats, records: renderRecords, people: renderPeople })[tab](); }
@@ -66,13 +73,25 @@
   // ===== 載入資料（含進度）=====
   async function ready(gameId, box) {
     const src = G[gameId].src;
+    await D.detect();
+    $('#demoBanner').hidden = D.getMode() !== 'demo';
+    // 已經下載過：直接用手機裡的資料，背景再悄悄補最新一期
+    if (D.getMode() === 'live' && D.missingCount(src) === 0) {
+      D.ensure(src).then(() => { if (S.tab === 'records') showStatus(S.rec.game); });
+      return;
+    }
     box.innerHTML = `<div class="card loading">財神正在搬運 ${G[gameId].name} 近十年開獎資料…<div class="progress"><i id="prog"></i></div><div class="hint" id="progTxt"></div></div>`;
     const o = await D.ensure(src, (a, b) => {
       const p = $('#prog', box), tx = $('#progTxt', box);
       if (p) p.style.width = Math.round((a / b) * 100) + '%';
-      if (tx) tx.textContent = `已完成 ${a} / ${b} 個月`;
+      if (tx) tx.textContent = `已完成 ${a} / ${b} 個月（只有第一次需要下載，之後會記住）`;
     });
-    $('#demoBanner').hidden = D.getMode() !== 'demo';
+    const st = D.status(gameId);
+    if (!st.count && st.error) {
+      box.innerHTML = `<div class="card"><h2>暫時抓不到官網資料</h2><p class="bad">${esc(st.error)}</p>
+        <p class="hint">可以稍後再試，或到「開獎紀錄」用截圖、貼上文字、手動新增來補資料。也可以把這個畫面截圖給製作者。</p></div>`;
+      await new Promise((r) => setTimeout(r, 1500));
+    } else box.innerHTML = '';
     return o;
   }
 
@@ -214,13 +233,14 @@
         t.disabled = true; t.textContent = '補齊中…';
         await D.refresh(g.src, (x, y) => (t.textContent = `補齊中 ${x}/${y}`));
         const st = D.status(r.game);
-        toast(st.fails ? `有 ${st.fails} 個月份暫時抓不到，可稍後再試` : '已補齊到最新一期');
+        toast(st.fails ? `有 ${st.fails} 個月份暫時抓不到：${st.error || ''}` : '已補齊到最新一期');
+        markDirty('stats');
         renderRecords();
       }
       else if (a === 'rimg') openImport('image', g.src);
       else if (a === 'rtext') openImport('text', g.src);
       else if (a === 'rmanual') openImport('manual', g.src);
-      else if (a === 'rdel') { D.delManual(g.src, t.dataset.v); toast('已刪除手動資料'); renderRecords(); }
+      else if (a === 'rdel') { D.delManual(g.src, t.dataset.v); toast('已刪除手動資料'); markDirty('stats'); renderRecords(); }
     };
     $('#rYear', P).onchange = (e) => { r.year = +e.target.value; saveS(); renderRecords(); };
     $('#rMonth', P).onchange = (e) => { r.month = +e.target.value; saveS(); renderRecords(); };
@@ -245,7 +265,7 @@
     const st = D.status(id), g = G[id];
     const t = st.fetched ? new Date(st.fetched) : null;
     box.innerHTML = D.getMode() === 'demo' ? '預覽模式：目前為示範資料，無法連線官網。'
-      : `${g.name}：最新一期 <b>${st.latest ? '第 ' + esc(st.latest.p) + ' 期（' + st.latest.d.replace(/-/g, '/') + '）' : '無'}</b>　共 ${st.count} 期${st.manual ? '（含手動 ' + st.manual + ' 期）' : ''}<br>上次向官網更新：${t ? fmtDate(t) + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) : '尚未更新'}${st.fails ? `　<span class="bad">有 ${st.fails} 個月份抓取失敗</span>` : ''}`;
+      : `${g.name}：最新一期 <b>${st.latest ? '第 ' + esc(st.latest.p) + ' 期（' + st.latest.d.replace(/-/g, '/') + '）' : '無'}</b>　共 ${st.count} 期${st.manual ? '（含手動 ' + st.manual + ' 期）' : ''}<br>上次向官網更新：${t ? fmtDate(t) + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) : '尚未更新'}${st.fails ? `　<span class="bad">有 ${st.fails} 個月份抓取失敗</span>` : ''}<br>連線方式：${st.route === 'direct' ? '手機直接連官網' : st.route === 'server' ? '經由雲端主機' : '—'}${st.error ? `<br><span class="bad">${esc(st.error)}</span>` : ''}`;
   }
 
   // ===== 匯入（截圖辨識／貼上文字／手動）=====
@@ -380,7 +400,7 @@
       if (!st.rows.length) return toast('沒有資料可匯入');
       if (bad) return toast(`有 ${bad} 期資料需要修正`);
       if (!D.addManual(st.src, recs)) return toast('這個瀏覽器無法儲存資料');
-      $('#modal').hidden = true; toast(`已匯入 ${recs.length} 期`); render(S.tab);
+      $('#modal').hidden = true; toast(`已匯入 ${recs.length} 期`); markDirty('stats', 'records'); render(S.tab);
     }
     box.onclick = (e) => {
       const t = e.target.closest('[data-act]'); if (!t) return;
@@ -488,7 +508,7 @@
     if (!isNew) $('#fDel').onclick = () => {
       box.innerHTML = `<div class="card" style="margin:0"><h2>確定刪除 ${esc(p.surname + p.given)}？</h2><div class="row" style="justify-content:flex-end"><button class="btn" id="dNo">取消</button><button class="btn danger" id="dYes">刪除</button></div></div>`;
       $('#dNo').onclick = close;
-      $('#dYes').onclick = () => { savePeople(people().filter((x) => x.id !== p.id)); if (S.fate.pid === p.id) S.fate.pid = null; saveS(); close(); render(S.tab); toast('已刪除'); };
+      $('#dYes').onclick = () => { savePeople(people().filter((x) => x.id !== p.id)); if (S.fate.pid === p.id) S.fate.pid = null; saveS(); close(); markDirty('fate', 'people'); render(S.tab); toast('已刪除'); };
     };
     $('#fSave').onclick = () => {
       const np = collect();
@@ -496,7 +516,7 @@
       try { F.chart(np); } catch (e) { return toast('日期不正確'); }
       const list = people(); const i = list.findIndex((x) => x.id === np.id);
       if (i >= 0) list[i] = np; else list.push(np);
-      savePeople(list); S.fate.pid = np.id; saveS(); close(); render(S.tab); toast('已儲存 ' + np.surname + np.given);
+      savePeople(list); S.fate.pid = np.id; saveS(); close(); markDirty('fate', 'people'); render(S.tab); toast('已儲存 ' + np.surname + np.given);
       after && after();
     };
   }
@@ -504,91 +524,307 @@
   // =================================================================
   // 財神選號
   // =================================================================
-  const FATE_M = [['bazi', '八字四柱'], ['wuxing', '五行喜用神'], ['zodiac', '生肖'], ['ziwei', '紫微主星'], ['yijing', '易經本命卦'], ['name', '姓名學']];
-  const CALC_M = [['today', '今日流日'], ['hot', '歷史熱門'], ['cold', '歷史冷門']];
+  const FATE_M = [['bazi', '八字四柱'], ['wuxing', '五行喜用神'], ['zodiac', '生肖'], ['ziwei', '紫微主星'], ['yijing', '易經本命卦'], ['name', '姓名學'], ['qimen', '奇門遁甲'], ['today', '今日流日']];
+  const FACES = [0, 100, 200, 300, 500, 1000, 2000];
+  const isScratch = () => S.fate.game === 'scratch';
 
   function pickOf(g) { const c = (S.fate.counts || {})[g.id]; return c && c >= g.pick ? c : g.pick; }
   function countOpts(g) { const o = []; for (let n = g.pick; n <= g.pick + 6; n++) o.push({ v: n, t: n === g.pick ? n + ' 個（標準）' : n + ' 個' }); return o; }
+  function curGM(g) { return g.digits ? { digits: g.digits } : { range: g.range, pick: g.multi ? S.fate.multi : pickOf(g), second: g.second }; }
+
+  let qmLoad = null;
+  function loadQimen() {
+    if (window.Qimen) return Promise.resolve();
+    if (!qmLoad) qmLoad = new Promise((ok, no) => {
+      const sc = document.createElement('script'); sc.src = 'lib/qimen.standalone.min.js';
+      sc.onload = ok; sc.onerror = () => { qmLoad = null; no(new Error('奇門工具載入失敗')); }; document.head.appendChild(sc);
+    });
+    return qmLoad;
+  }
+
   function renderFate() {
-    const P = $('#page-fate'), f = S.fate, list = people();
+    const P = $('#page-fate');
+    if (!$('#fateForm', P)) {
+      P.innerHTML = `<div id="fateForm"></div><div id="fateLoad"></div><div id="fateOut"></div>`;
+      try { const last = localStorage.getItem('hz_last_out'); if (last) $('#fateOut', P).innerHTML = last; } catch (e) {}
+      bindOut();
+    }
+    const f = S.fate, list = people();
     if (!list.find((x) => x.id === f.pid)) f.pid = list.length ? list[0].id : null;
-    const g = G[f.game];
+    const sc = isScratch();
+    const g = sc ? null : G[f.game];
     const me = list.find((x) => x.id === f.pid);
-    const nd = D.nextDraw(f.game);
-    P.innerHTML = `
+    const nd = sc ? null : D.nextDraw(f.game);
+    $('#fateForm', P).innerHTML = `
     <div class="card"><h2><span class="seal">一</span>求財之人</h2>
       ${list.length ? `<div class="chips">${list.map((p) => `<span class="chip ${p.id === f.pid ? 'on' : ''}" data-act="fpid" data-v="${p.id}">${esc(p.surname + p.given)}</span>`).join('')}<span class="chip" data-act="fadd">＋ 新增</span></div>`
-        : `<div class="empty">先輸入你的姓名與生辰，財神才知道要保佑誰！<br><button class="btn gold" data-act="fadd" style="margin-top:10px">＋ 輸入姓名生辰</button></div>`}
+        : `<div class="empty">先輸入你的姓名與生辰，財神才知道要保佑誰！<br><button class="btn gold" data-act="fadd" style="margin-top:10px">＋ 輸入姓名生辰</button><div class="hint" style="margin-top:6px">「歷史開獎分析」不需要個人資料。</div></div>`}
     </div>
     <div class="card"><h2><span class="seal">二</span>彩券與推算日</h2>
-      ${chipRow(D.ORDER.map((id) => ({ v: id, t: G[id].name })), (v) => v === f.game, 'fgame')}
-      ${ruleHTML(f.game)}
+      ${chipRow([...D.ORDER.map((id) => ({ v: id, t: G[id].name })), { v: 'scratch', t: '刮刮樂' }], (v) => v === f.game, 'fgame')}
+      ${sc ? `<div class="rule"><div class="rule-t">刮刮樂 怎麼玩</div><div><span class="rule-k">購買</span>到彩券行挑選喜歡的款式，<b>每張都有票號</b>，可以依幸運票號挑選</div><div><span class="rule-k">開獎</span>現場刮開，立即知道是否中獎</div><div><span class="rule-k">面額</span>常見 100、200、300、500、1000、2000 元</div></div>
+        <div class="label">想買的面額</div>${chipRow(FACES.map((v) => ({ v, t: v ? v + ' 元' : '不限' })), (v) => +v === (f.face || 0), 'fface', 'sm')}
+        <div class="label">票號範圍</div><div class="row"><span>0 ～</span><input type="number" id="scMax" min="9" max="999" value="${f.scMax || 99}" style="width:110px"><span class="hint">一本刮刮樂的票號通常從 000 開始</span></div>`
+        : `${ruleHTML(f.game)}
       ${!g.multi && !g.digits ? `<div class="label">每組選幾個號碼${g.second ? '（第一區）' : ''}</div>${chipRow(countOpts(g), (v) => +v === pickOf(g), 'fcount', 'sm')}<div class="hint">${g.pick} 個是標準玩法；選更多個是「包牌」，下注金額會增加。${g.second ? '第二區固定選 1 個。' : ''}</div>` : ''}
-      ${g.multi ? `<div class="label">玩法</div>${chipRow(g.multi.map((m) => ({ v: m, t: MULTI_NAME[m] + '（選 ' + m + ' 個號碼）' })), (v) => +v === f.multi, 'fmulti')}` : ''}
+      ${g.multi ? `<div class="label">玩法</div>${chipRow(g.multi.map((m) => ({ v: m, t: MULTI_NAME[m] + '（選 ' + m + ' 個號碼）' })), (v) => +v === f.multi, 'fmulti')}` : ''}`}
       <div class="label">推算日期</div>
-      ${chipRow([{ v: 'today', t: '今天 ' + fmtDate(new Date()) }, { v: 'next', t: '下次開獎日 ' + fmtDate(nd) }], (v) => v === f.dateMode, 'fdate')}
+      ${chipRow(sc ? [{ v: 'today', t: '今天 ' + fmtDate(new Date()) }] : [{ v: 'today', t: '今天 ' + fmtDate(new Date()) }, { v: 'next', t: '下次開獎日 ' + fmtDate(nd) }], (v) => v === (sc ? 'today' : f.dateMode), 'fdate')}
     </div>
-    <div class="card"><h2><span class="seal">三</span>選擇推算方式</h2>
-      <div class="label">命理<span class="mini"><button class="mini-btn" data-act="fmall">全選</button><button class="mini-btn" data-act="fmnone">清除</button></span></div>
+    <div class="card"><h2><span class="seal">三</span>命理推算</h2>
+      <div class="label">選擇命理（可複選）<span class="mini"><button class="mini-btn" data-act="fmall">全選</button><button class="mini-btn" data-act="fmnone">清除</button></span></div>
       <div class="chips">${FATE_M.map(([k, t]) => {
         const dis = me && k === 'ziwei' && !me.time;
-        return `<span class="chip ${f.methods[k] && !dis ? 'on' : ''}" data-act="fm" data-v="${k}" ${dis ? 'style="opacity:.45" title="需要出生時間"' : ''}>${t}${dis ? '（需出生時間）' : ''}</span>`;
+        return `<span class="chip ${f.methods[k] && !dis ? 'on' : ''}" data-act="fm" data-v="${k}" ${dis ? 'style="opacity:.45"' : ''}>${t}${dis ? '（需出生時間）' : ''}</span>`;
       }).join('')}</div>
-      <div class="label">當日與歷史</div>
-      <div class="chips">${CALC_M.map(([k, t]) => `<span class="chip ${f.methods[k] ? 'on' : ''}" data-act="fm" data-v="${k}">${t}</span>`).join('')}</div>
-      ${f.methods.hot || f.methods.cold ? `<div class="label">歷史資料範圍</div>${chipRow([{ v: 50, t: '最近50期' }, { v: 100, t: '最近100期' }, { v: 300, t: '最近300期' }, { v: 0, t: '近十年全部' }], (v) => +v === f.win, 'fwin', 'sm')}` : ''}
+      ${sc ? '' : `<div class="label">歷史資料範圍（歷史開獎分析用）</div>${chipRow([{ v: 50, t: '最近50期' }, { v: 100, t: '最近100期' }, { v: 300, t: '最近300期' }, { v: 0, t: '近十年全部' }], (v) => +v === f.win, 'fwin', 'sm')}`}
       <div class="label">產生幾組號碼</div>
       ${chipRow([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ v: n, t: n })), (v) => +v === f.sets, 'fsets', 'num')}
-      <button class="big-btn" id="goBtn">財神開示</button>
-    </div>
-    <div id="report"></div>`;
-    P.onclick = (e) => {
+      <button class="big-btn" data-act="go">財神開示</button>
+      ${sc ? '' : `<div class="sub-btns"><button class="btn" data-act="hist">歷史開獎分析</button><button class="btn" data-act="ask">號碼問神</button></div>
+      <div class="hint" style="margin-top:6px">財神開示：命理號碼＋歷史計算號碼。歷史開獎分析：只用開獎紀錄計算，不含個人命盤。號碼問神：輸入自己的號碼，請財神評語。</div>`}
+    </div>`;
+    const form = $('#fateForm', P);
+    form.onclick = (e) => {
       const t = e.target.closest('[data-act]'); if (!t) return;
       const a = t.dataset.act, v = t.dataset.v;
       if (a === 'fpid') f.pid = v;
       else if (a === 'fadd') return openForm(null);
-      else if (a === 'fgame') f.game = v;
+      else if (a === 'fgame') { f.game = v; if (v === 'scratch') f.dateMode = 'today'; }
       else if (a === 'fmulti') f.multi = +v;
       else if (a === 'fcount') { f.counts = f.counts || {}; f.counts[f.game] = +v; }
+      else if (a === 'fface') f.face = +v;
       else if (a === 'fdate') f.dateMode = v;
       else if (a === 'fm') f.methods[v] = !f.methods[v];
       else if (a === 'fmall') FATE_M.forEach(([k]) => (f.methods[k] = true));
       else if (a === 'fmnone') FATE_M.forEach(([k]) => (f.methods[k] = false));
       else if (a === 'fwin') f.win = +v;
       else if (a === 'fsets') f.sets = +v;
+      else if (a === 'go') return isScratch() ? runScratch() : runFate();
+      else if (a === 'hist') return runHistory();
+      else if (a === 'ask') return openAsk();
       else return;
       saveS(); renderFate();
     };
-    $('#goBtn', P).onclick = runFate;
+    const mx = $('#scMax', form);
+    if (mx) mx.onchange = () => { f.scMax = Math.max(9, Math.min(999, parseInt(mx.value, 10) || 99)); saveS(); };
+  }
+
+  function showOut(html, keep = true) {
+    const out = $('#fateOut');
+    out.innerHTML = html;
+    if (keep) { try { localStorage.setItem('hz_last_out', html); } catch (e) {} }
+    Art.rain(2000);
+    setTimeout(() => out.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
+
+  // 準備：開獎資料（取歷史範圍）
+  async function histList(gameId) {
+    await ready(gameId, $('#fateLoad'));
+    $('#fateLoad').innerHTML = '';
+    let list = D.draws(gameId);
+    if (S.fate.win) list = list.slice(0, S.fate.win);
+    return list;
+  }
+  function selMethods(me) {
+    const m = {}; FATE_M.forEach(([k]) => (m[k] = !!S.fate.methods[k]));
+    if (me && !me.time) m.ziwei = false;
+    return m;
+  }
+  async function prepFate(me, methods) {
+    if (methods.qimen) { try { await loadQimen(); } catch (e) { methods.qimen = false; toast('奇門遁甲工具載入失敗，本次略過'); } }
+    const f = S.fate;
+    const date = !isScratch() && f.dateMode === 'next' ? D.nextDraw(f.game) : new Date();
+    const c = F.chart(me);
+    const t = F.dayInfo(date);
+    if (methods.qimen) {
+      const hour = !isScratch() && f.dateMode === 'next' ? 20 : new Date().getHours();
+      try { t.qimen = F.qimen(date.getFullYear(), date.getMonth() + 1, date.getDate(), hour); t.qimenHour = hour; } catch (e) { t.qimen = null; }
+    }
+    return { c, t, date };
   }
 
   async function runFate() {
     const f = S.fate, me = people().find((x) => x.id === f.pid);
     if (!me) return openForm(null);
-    const methods = Object.assign({}, f.methods);
-    if (!me.time) methods.ziwei = false;
-    if (!Object.values(methods).some(Boolean)) return toast('請至少選一種推算方式');
-    const out = $('#report');
-    const g = G[f.game];
-    let hist = null, histNote = '';
-    if (methods.hot || methods.cold) {
-      await ready(f.game, out);
-      let list = D.draws(f.game);
-      if (f.win) list = list.slice(0, f.win);
-      const s = D.stats(f.game, list, {});
-      hist = g.digits ? { pos: s.pos, main: s.main } : { main: s.main, second: s.second };
-      histNote = list.length ? `${list[list.length - 1].d.replace(/-/g, '/')} ～ ${list[0].d.replace(/-/g, '/')}，共 ${list.length} 期` : '';
-      hist.list = list;
-    }
-    const date = f.dateMode === 'next' ? D.nextDraw(f.game) : new Date();
-    const c = F.chart(me);
-    const t = F.dayInfo(date);
-    const gm = g.digits ? { digits: g.digits } : { range: g.range, pick: g.multi ? f.multi : pickOf(g), second: g.second };
+    const methods = selMethods(me);
+    if (!Object.values(methods).some(Boolean)) return toast('請至少選一種命理');
+    const g = G[f.game], gm = curGM(g);
+    const { c, t, date } = await prepFate(me, methods);
     const seed = [me.id, me.date, me.time, t.y, t.m, t.dd, f.game, gm.pick, JSON.stringify(methods)].join('|');
-    const sets = F.recommend(c, t, gm, methods, hist, f.sets, seed);
-    out.innerHTML = reportHTML(me, c, t, g, gm, methods, sets, hist, histNote, date);
-    Art.rain(2200);
+    const sets = F.recommend(c, t, gm, methods, null, f.sets, seed);
+    const list = await histList(f.game);
+    const H = list.length ? HistoryAI.analyze(g, list, gm.pick || g.digits, f.sets) : null;
+    showOut(reportHTML(me, c, t, g, gm, methods, sets, H, date));
+  }
+
+  async function runHistory() {
+    const f = S.fate, g = G[f.game], gm = curGM(g);
+    const list = await histList(f.game);
+    if (!list.length) return showOut(`<div class="card empty">目前沒有 ${g.name} 的開獎資料，請到「開獎紀錄」補齊或匯入。</div>`, false);
+    const H = HistoryAI.analyze(g, list, gm.pick || g.digits, f.sets);
+    showOut(`<div class="card report-head"><h2 style="justify-content:center"><span class="seal">歷史分析</span></h2>
+      <div class="who">${g.name}${g.multi ? '・' + MULTI_NAME[gm.pick] : ''}　歷史開獎分析</div>
+      <div class="hint">只用開獎紀錄計算，不含任何個人命盤</div></div>${historyCardHTML(H, g, gm, true)}`);
+  }
+
+  // ---- 歷史計算卡片 ----
+  function historyCardHTML(H, g, gm, full) {
+    if (!H) return `<div class="card"><h2><span class="seal">歷史</span>歷史計算號碼</h2><div class="hint">目前沒有開獎資料，無法計算。請到「開獎紀錄」補齊或匯入。</div></div>`;
+    const zero = !!g.digits, s = H.summary;
+    let h = `<div class="card"><h2><span class="seal">歷史</span>歷史計算號碼</h2>
+      <div class="hint">依據 ${s.from.replace(/-/g, '/')} ～ ${s.to.replace(/-/g, '/')}，共 ${s.W} 期開獎紀錄。綜合「長期出現次數、近20期熱度、遺漏期數、與上期號碼的連動」，並比對歷史常見的和值、奇偶、大小分布。</div>
+      ${H.sets.map((st, i) => {
+        let b = zero ? st.main.map((n) => ball(n, 'gold')).join('') : st.main.map((n) => ball(pad(n), 'jade')).join('');
+        if (st.second) b += `<span class="plus">＋</span>${ball(pad(st.second[0]), 'gold')}`;
+        return `<div class="set ${i === 0 ? 'top' : ''}"><div class="set-title"><span>${i + 1}. ${st.title}</span>${i === 0 ? '<span class="tag">歷史首選</span>' : ''}</div><div class="balls">${b}</div><div class="why">${st.notes.map((x) => `<div>${x}</div>`).join('')}</div></div>`;
+      }).join('')}`;
+    if (full && !zero) {
+      const bl = (arr) => arr.map((n) => ball(pad(n), 'sm')).join('');
+      h += `<h3>這段期間的特徵</h3><dl class="kv"><dt>最熱門</dt><dd><div class="balls">${bl(s.hot)}</div></dd>
+        <dt>最久未開</dt><dd><div class="balls">${s.cold.map((n) => `<span class="ball-count">${ball(pad(n), 'sm jade')}${s.coldGap[n]}期</span>`).join('')}</div></dd>
+        <dt>和值常見</dt><dd>${s.struct.sumLo} ～ ${s.struct.sumHi}</dd><dt>最常見奇偶</dt><dd>奇 ${s.struct.odd}：偶 ${s.struct.drawn - s.struct.odd}</dd>
+        <dt>最常見大小</dt><dd>大 ${s.struct.big}：小 ${s.struct.drawn - s.struct.big}（${s.struct.mid + 1} 以上為大）</dd></dl>`;
+    }
+    if (full && zero) h += `<h3>各位數熱門數字</h3><dl class="kv">${s.hot.map((a, p) => `<dt>${posName(g.digits, p)}</dt><dd>${a.join('、')}</dd>`).join('')}<dt>數字和常見</dt><dd>${s.sumLo} ～ ${s.sumHi}</dd></dl>`;
+    const od = HistoryAI.odds(g, gm.pick || g.digits);
+    h += `<div class="odds">每一組的頭獎機率：<b>${od.text}</b><span class="hint">（${od.note}）</span></div>
+      <div class="hint">開獎是隨機的，歷史統計無法預測下一期；以上是依過去紀錄整理出的參考組合。</div></div>`;
+    return h;
+  }
+
+  // ---- 號碼問神 ----
+  function askState() { const f = S.fate; f.ask = f.ask || {}; f.ask[f.game] = f.ask[f.game] || { main: [], second: null, digits: [] }; return f.ask[f.game]; }
+  function openAsk() {
+    const g = G[S.fate.game], gm = curGM(g), st = askState();
+    const need = g.digits || gm.pick;
+    let grid = '';
+    if (g.digits) {
+      grid = Array.from({ length: g.digits }, (_, p) => `<div class="label">${posName(g.digits, p)}</div><div class="numgrid d10">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => `<button class="nb ${st.digits[p] === d ? 'on' : ''}" data-act="ad" data-p="${p}" data-v="${d}">${d}</button>`).join('')}</div>`).join('');
+    } else {
+      grid = `<div class="label">${g.second ? '第一區' : '號碼'}：請點選 ${need} 個（已選 <b id="askCnt">${st.main.length}</b> 個）<span class="mini"><button class="mini-btn" data-act="aclr">清除</button></span></div>
+        <div class="numgrid">${Array.from({ length: g.range }, (_, i) => i + 1).map((n) => `<button class="nb ${st.main.includes(n) ? 'on' : ''}" data-act="an" data-v="${n}">${pad(n)}</button>`).join('')}</div>`;
+      if (g.second) grid += `<div class="label">第二區：請點選 1 個</div><div class="numgrid">${Array.from({ length: 8 }, (_, i) => i + 1).map((n) => `<button class="nb gold ${st.second === n ? 'on' : ''}" data-act="as" data-v="${n}">${pad(n)}</button>`).join('')}</div>`;
+    }
+    const html = `<div class="card"><h2><span class="seal">問神</span>號碼問神　${g.name}${g.multi ? '・' + MULTI_NAME[gm.pick] : ''}</h2>
+      ${ruleHTML(g.id)}${grid}
+      <button class="big-btn" data-act="askgo">請財神評語</button>
+      <div class="hint" style="margin-top:6px">有選「求財之人」會結合個人命理；沒有的話只依歷史紀錄評語。</div></div><div id="askOut"></div>`;
+    const out = $('#fateOut'); out.innerHTML = html;
     setTimeout(() => out.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
+  function bindOut() {
+    $('#fateOut').onclick = (e) => {
+      const t = e.target.closest('[data-act]'); if (!t) return;
+      const a = t.dataset.act; const g = G[S.fate.game]; if (!g) return;
+      const st = askState(), gm = curGM(g), need = gm.pick;
+      if (a === 'an') {
+        const n = +t.dataset.v;
+        if (st.main.includes(n)) st.main = st.main.filter((x) => x !== n);
+        else { if (st.main.length >= need) return toast(`最多選 ${need} 個`); st.main.push(n); }
+        t.classList.toggle('on', st.main.includes(n)); const cnt = $('#askCnt'); if (cnt) cnt.textContent = st.main.length;
+      } else if (a === 'as') { st.second = +t.dataset.v; $$('[data-act=as]').forEach((b) => b.classList.toggle('on', b === t)); }
+      else if (a === 'ad') { st.digits[+t.dataset.p] = +t.dataset.v; $$(`[data-act=ad][data-p="${t.dataset.p}"]`).forEach((b) => b.classList.toggle('on', b === t)); }
+      else if (a === 'aclr') { st.main = []; $$('[data-act=an]').forEach((b) => b.classList.remove('on')); const cnt = $('#askCnt'); if (cnt) cnt.textContent = 0; }
+      else if (a === 'askgo') return runAsk();
+      else return;
+      saveS();
+    };
+  }
+  async function runAsk() {
+    const f = S.fate, g = G[f.game], gm = curGM(g), st = askState();
+    let main;
+    if (g.digits) { main = st.digits.slice(0, g.digits); if (main.length < g.digits || main.some((x) => x === undefined || x === null)) return toast(`請每一位都選一個數字`); }
+    else { if (st.main.length !== gm.pick) return toast(`請選滿 ${gm.pick} 個號碼`); if (g.second && !st.second) return toast('請選第二區號碼'); main = st.main.slice().sort((a, b) => a - b); }
+    const me = people().find((x) => x.id === f.pid);
+    const methods = selMethods(me);
+    const hasFate = me && Object.values(methods).some(Boolean);
+    let ctx = null; if (hasFate) ctx = await prepFate(me, methods);
+    const list = await histList(f.game);
+    const lines = []; let fateSum = 0, histSum = 0, nF = 0, nH = 0;
+    const pctRank = (scObj, keys, n) => { const sorted = keys.slice().sort((a, b) => scObj[a] - scObj[b]); return Math.round((sorted.indexOf(n) / Math.max(1, keys.length - 1)) * 100); };
+    const judge = (v) => (v >= 75 ? '<span class="good">大吉</span>' : v >= 50 ? '<span class="mid">吉</span>' : v >= 25 ? '<span class="mid">平</span>' : '<span class="bad">弱</span>');
+    const items = g.digits ? main.map((d, p) => ({ n: d, p })) : main.map((n) => ({ n }));
+    if (g.second) items.push({ n: st.second, second: true });
+    items.forEach((it) => {
+      const parts = []; let score = [];
+      if (ctx) {
+        const S1 = F.scoreNumbers(ctx.c, ctx.t, it.second ? { N: 8, methods } : g.digits ? { N: 10, zero: true, methods, pos: it.p } : { N: g.range, methods });
+        const r = pctRank(S1.sc, S1.nums, it.n); fateSum += r; nF++; score.push(r);
+        const why = Object.entries(S1.why[it.n]).sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0]);
+        parts.push(`命理契合 ${r} 分${why.length ? '（' + why.join('、') + '）' : ''}`);
+      }
+      if (list.length) {
+        const rows = it.second ? list.filter((r) => r.s).map((r) => [r.s]) : g.digits ? list.map((r) => [r.n[it.p]]) : list.map((r) => r.n);
+        const A = HistoryAI.analyzePool(rows, it.second ? 8 : g.digits ? 9 : g.range, it.second || g.digits ? 1 : g.pick, g.digits && !it.second ? 0 : 1);
+        const comb = {}; A.nums.forEach((n) => (comb[n] = A.zF[n] + 0.8 * A.zR[n] + 0.5 * A.zO[n]));
+        const r = pctRank(comb, A.nums, it.n); histSum += r; nH++; score.push(r);
+        parts.push(`歷史 ${A.W} 期開出 ${A.freq[it.n]} 次、遺漏 ${A.gap[it.n]} 期`);
+      }
+      const avg = score.length ? score.reduce((a, b) => a + b, 0) / score.length : 50;
+      const label = it.second ? `第二區 ${pad(it.n)}` : g.digits ? `${posName(g.digits, it.p)} ${it.n}` : pad(it.n);
+      lines.push(`<div><b>${label}</b>　${judge(avg)}　${parts.join('；')}</div>`);
+    });
+    const fScore = nF ? fateSum / nF : null, hScore = nH ? histSum / nH : null;
+    let total = fScore !== null && hScore !== null ? fScore * 0.6 + hScore * 0.4 : (fScore !== null ? fScore : hScore !== null ? hScore : 50);
+    let structNote = '';
+    if (!g.digits && list.length && gm.pick === g.pick) {
+      const rows = list.map((r) => r.n); const sums = rows.map((r) => r.reduce((a, b) => a + b, 0)).sort((a, b) => a - b);
+      const lo = sums[Math.floor(sums.length * 0.25)], hi = sums[Math.floor(sums.length * 0.75)];
+      const sum = main.reduce((a, b) => a + b, 0), odd = main.filter((n) => n % 2).length;
+      const ok = sum >= lo && sum <= hi; if (ok) total += 5;
+      structNote = `和值 ${sum}${ok ? '，落在歷史常見範圍 ' : '，不在歷史常見範圍 '}${lo}～${hi}；奇偶 ${odd}:${main.length - odd}。`;
+    }
+    total = Math.max(5, Math.min(99, Math.round(total)));
+    const sign = total >= 85 ? ['上上籤', '號碼與你的氣場高度相合，財神點頭微笑，可以安心下注。'] : total >= 70 ? ['上籤', '多數號碼與命理、歷史走勢相合，整體不錯。'] : total >= 55 ? ['中籤', '有幾個號碼氣勢較弱，可參考「財神開示」的號碼替換一兩個。'] : ['下籤', '這組號碼與今日氣場不太相合，建議換掉評為「弱」的號碼。'];
+    const od = HistoryAI.odds(g, g.digits || gm.pick);
+    const disp = g.digits ? main.map((d) => ball(d, 'gold')).join('') : main.map((n) => ball(pad(n))).join('') + (g.second ? `<span class="plus">＋</span>${ball(pad(st.second), 'gold')}` : '');
+    $('#askOut').innerHTML = `<div class="card report-head"><h2 style="justify-content:center"><span class="seal">財神評語</span></h2>
+      <div class="balls" style="justify-content:center">${disp}</div>
+      <div class="gauge">${gaugeSVG(total)}<div class="val"><b>${total}</b><span>財神契合度</span></div></div>
+      <div class="sign">${sign[0]}</div><p>${sign[1]}</p>${structNote ? `<p class="hint">${structNote}</p>` : ''}
+      <div class="odds">頭獎機率：<b>${od.text}</b><span class="hint">（${od.note}）</span></div>
+      <div class="hint">每一組號碼的頭獎機率都一樣；契合度是命理與歷史的趣味評分，不會改變中獎機率。</div></div>
+      <div class="card"><h2>逐號評語</h2><div class="why" style="font-size:15px;gap:6px">${lines.join('')}</div>
+      ${!ctx ? '<div class="hint" style="margin-top:6px">沒有選擇求財之人或命理，本次只依歷史紀錄評語。</div>' : ''}</div>`;
+    Art.rain(1500);
+    setTimeout(() => $('#askOut').scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
+
+  // ---- 刮刮樂 ----
+  const SC_WORDS = { 木: '「綠」「春」「森林」「福樹」', 火: '「紅」「旺」「鴻運」「紅包」', 土: '「黃金」「元寶」「福」「滿」', 金: '「金」「銀」「財」「富貴」', 水: '「海」「藍」「龍」「聚寶」' };
+  const SC_HOURS = { 木: '早上 3～7 點（寅、卯時），一般可選早上開店後', 火: '上午 9 點～下午 1 點（巳、午時）', 土: '上午 7～9 點、下午 1～3 點、晚上 7～9 點（辰、未、戌時）', 金: '下午 3～7 點（申、酉時）', 水: '晚上 9 點以後（亥時）' };
+  async function runScratch() {
+    const f = S.fate, me = people().find((x) => x.id === f.pid);
+    if (!me) return openForm(null);
+    const methods = selMethods(me);
+    if (!Object.values(methods).some(Boolean)) return toast('請至少選一種命理');
+    const { c, t, date } = await prepFate(me, methods);
+    const max = f.scMax || 99;
+    const nums = F.scratch(c, t, methods, max, f.sets, [me.id, t.y, t.m, t.dd, max, JSON.stringify(methods)].join('|'));
+    const tl = F.todayLuck(c, t);
+    const w = String(max).length;
+    const suggest = tl.score >= 85 ? [500, 1000, 2000] : tl.score >= 70 ? [200, 300, 500] : tl.score >= 55 ? [100, 200] : [100];
+    const face = f.face || 0;
+    const faceNote = !face ? '' : suggest.includes(face) ? `你想買的 <b>${face} 元</b> 正好符合今日財氣，可以安心選購。` : face > Math.max(...suggest) ? `你想買的 <b>${face} 元</b> 高於今日建議，財神提醒：量力而為，可改買 ${suggest.join('、')} 元的款式。` : `你想買的 <b>${face} 元</b> 比今日財氣保守，也很好，小額試手氣。`;
+    const dir = methods.qimen && t.qimen && t.qimen.sheng ? `${t.qimen.sheng.dir}（今日奇門生門方）` : DIR[c.yong];
+    let h = `<div class="card report-head"><h2 style="justify-content:center"><span class="seal">刮刮樂開示</span></h2>
+      <div class="who">${esc(me.surname + me.given)}　刮刮樂</div><div class="hint">推算日 ${fmtDate(date)}　${t.dayGZ}日</div>
+      <div class="gauge">${gaugeSVG(tl.score)}<div class="val"><b>${tl.score}</b><span>財運指數</span></div></div><div class="stars">${stars(tl.score)}</div></div>
+      <div class="card"><h2><span class="seal">票號</span>今日幸運票號（0 ～ ${max}）</h2>
+      ${nums.map((x, i) => `<div class="set ${i === 0 ? 'top' : ''}"><div class="set-title"><span>${i + 1}. 第 ${String(x.n).padStart(w, '0')} 號</span>${i === 0 ? '<span class="tag">最旺</span>' : ''}</div>
+        <div class="balls"><span class="ball gold big">${String(x.n).padStart(w, '0')}</span></div><div class="why"><div>${x.why.length ? x.why.join('、') : '綜合氣數'}</div></div></div>`).join('')}
+      <div class="hint">挑選時看刮刮樂上的票號，選末幾碼符合幸運號碼的那一張。</div></div>
+      <div class="card"><h2><span class="seal">選款</span>刮刮樂選購建議</h2><dl class="kv">
+        <dt>建議面額</dt><dd>${suggest.map((x) => x + ' 元').join('、')}${faceNote ? '<br>' + faceNote : ''}</dd>
+        <dt>票面顏色</dt><dd>以${COLOR[c.yong]}為主的款式（用神 ${c.yong}）</dd>
+        <dt>名稱吉字</dt><dd>款式名稱有 ${SC_WORDS[c.yong]} 等字更好</dd>
+        <dt>購買方位</dt><dd>住處${dir}的彩券行</dd>
+        <dt>購買時段</dt><dd>${SC_HOURS[c.yong]}</dd></dl>
+        <div class="hint" style="margin-top:6px">刮刮樂款式常常更換，請依彩券行現有的款式，挑符合面額與顏色的即可。</div></div>`;
+    h += `<div class="card"><h2><span class="seal">命盤</span>命盤詳解</h2>${detailSecs(c, t, { range: 49 }, methods)}</div>
+      <div class="hint" style="text-align:center;margin-bottom:12px">以上為命理趣味參考，刮刮樂中獎完全隨機，購買請量力而為。</div>`;
+    showOut(h);
   }
 
   // ===== 報告 =====
@@ -617,7 +853,7 @@
     return `<div class="why">${lines.join('')}</div>`;
   }
 
-  function reportHTML(me, c, t, g, gm, methods, sets, hist, histNote, date) {
+  function reportHTML(me, c, t, g, gm, methods, sets, H, date) {
     const tl = F.todayLuck(c, t);
     const zero = !!g.digits;
     const used = Object.keys(methods).filter((k) => methods[k]).map((k) => F.METHOD_LABEL[k]);
@@ -627,31 +863,34 @@
       <div class="hint">推算日 ${fmtDate(date)}　${t.yearGZ}年 ${t.monthGZ}月 ${t.dayGZ}日　農曆${t.lunarMonthCn}月${t.lunarDayCn}</div>
       <div class="gauge">${gaugeSVG(tl.score)}<div class="val"><b>${tl.score}</b><span>財運指數</span></div></div>
       <div class="stars">${stars(tl.score)}</div>
-      <div class="hint" style="margin-top:6px">結合：${used.join('、')}</div></div>`;
+      <div class="hint" style="margin-top:6px">命理：${used.join('、')}</div></div>`;
 
-    // 建議號碼
-    h += `<div class="card"><h2><span class="seal">號碼</span>建議購買號碼</h2>${sets.map((s, i) => {
+    h += `<div class="card"><h2><span class="seal">命理</span>命理建議號碼</h2>${sets.map((s, i) => {
       let b = zero ? s.main.map((n) => ball(n, 'gold')).join('') : s.main.map((n) => ball(pad(n))).join('');
       if (s.second) b += `<span class="plus">＋</span>${s.second.map((n) => ball(pad(n), 'gold')).join('')}`;
       return `<div class="set ${i === 0 ? 'top' : ''}"><div class="set-title"><span>${i + 1}. ${s.title}</span>${i === 0 ? '<span class="tag">最旺</span>' : ''}</div>
         <div class="balls">${b}</div>${reasonsHTML(s, zero, g)}</div>`;
-    }).join('')}<div class="hint">同一天、同一人、同樣的勾選，算出的號碼會相同；隔天會依新的流日重新推算。</div></div>`;
+    }).join('')}<div class="hint">第 1 組是所有勾選命理合併計算的結果；其後各組分別以單一命理為主。同一天、同一人、同樣的勾選，算出的號碼相同。</div>
+      <div class="odds">每一組的頭獎機率：<b>${HistoryAI.odds(g, gm.pick || g.digits).text}</b></div></div>`;
 
-    // 綜合建議
+    h += historyCardHTML(H, g, gm, false);
     h += `<div class="card"><h2><span class="seal">總論</span>重點命盤與今日建議</h2><div class="advice">${advice(me, c, t, tl, methods)}</div></div>`;
+    h += `<div class="card"><h2><span class="seal">命盤</span>命盤詳解</h2>${detailSecs(c, t, g, methods)}</div>
+      <div class="hint" style="text-align:center;margin-bottom:12px">以上為命理趣味參考，開獎結果完全隨機，購買彩券請量力而為。</div>`;
+    return h;
+  }
 
-    // 各項命理
-    h += `<div class="card"><h2><span class="seal">命盤</span>命盤詳解</h2>`;
+  function detailSecs(c, t, g, methods) {
+    const tl = F.todayLuck(c, t);
+    let h = '';
     if (methods.bazi) h += secBazi(c);
     if (methods.wuxing) h += secWuxing(c);
     if (methods.zodiac) h += secZodiac(c, t, g);
     if (methods.ziwei) h += secZiwei(c);
     if (methods.yijing) h += secYijing(c, t);
     if (methods.name) h += secName(c);
-    if (methods.today) h += `<details class="sec" open><summary>今日流日</summary><div class="kv" style="margin-top:6px"><dt>流年</dt><dd>${t.yearGZ}年</dd><dt>流月</dt><dd>${t.monthGZ}月</dd><dt>流日</dt><dd>${t.dayGZ}日（${F.GAN.indexOf(t.dayGZ[0]) >= 0 ? '天干屬' + ({ 甲: '木', 乙: '木', 丙: '火', 丁: '火', 戊: '土', 己: '土', 庚: '金', 辛: '金', 壬: '水', 癸: '水' })[t.dayGZ[0]] : ''}）</dd></div>${tl.notes.map((n) => `<p>${n}</p>`).join('')}</details>`;
-    if ((methods.hot || methods.cold) && hist) h += secHist(g, hist, histNote, methods);
-    if (!methods.bazi && !methods.wuxing && !methods.zodiac && !methods.ziwei && !methods.yijing && !methods.name && !methods.today) h += `<div class="hint">這次只用歷史資料推算，沒有勾選命理項目。</div>`;
-    h += `</div><div class="hint" style="text-align:center;margin-bottom:12px">以上為命理趣味參考，開獎結果完全隨機，購買彩券請量力而為。</div>`;
+    if (methods.qimen) h += secQimen(c, t);
+    if (methods.today) h += `<details class="sec" open><summary>今日流日</summary><div class="kv" style="margin-top:6px"><dt>流年</dt><dd>${t.yearGZ}年</dd><dt>流月</dt><dd>${t.monthGZ}月</dd><dt>流日</dt><dd>${t.dayGZ}日</dd></div>${tl.notes.map((n) => `<p>${n}</p>`).join('')}</details>`;
     return h;
   }
 
@@ -663,9 +902,32 @@
     if (m.ziwei && c.ziwei && c.ziwei.ming) a.push(`紫微命宮主星為「<b>${c.ziwei.ming.map((s) => s.name).join('、') || '無'}</b>」，財帛宮為「<b>${c.ziwei.cai.map((s) => s.name).join('、') || '無主星'}</b>」。`);
     if (m.yijing) a.push(`本命卦為「<b>${c.yijing.full}</b>」：${c.yijing.mean}`);
     if (m.name && c.name && c.name.grids) { const z = c.name.grids[4]; a.push(`姓名總格 <b>${z.v}</b> 畫屬「${z.luck}」${z.cai ? '，而且是財富數' : ''}，三才配置${c.name.sancai.ok ? '相生順暢' : '稍有相剋，選號宜補人格五行'}。`); }
+    if (m.qimen && t.qimen && t.qimen.sheng) a.push(`奇門遁甲：${t.qimen.yy}遁${t.qimen.ju}局，求財看<b>生門</b>，今日生門落<b>${t.qimen.sheng.gua}宮（${t.qimen.sheng.dir}方）</b>，${t.qimen.score >= 2 ? '有吉神相助，財氣旺。' : '宜穩中求財。'}`);
     a.push(`今日財運指數 <b>${tl.score}</b> 分（${tl.score >= 85 ? '大旺，正是出手好時機' : tl.score >= 70 ? '旺，可適量投注' : tl.score >= 55 ? '平穩，小額試手氣' : '偏弱，娛樂為主'}）。`);
-    if (m.bazi || m.wuxing) a.push(`建議到住處<b>${DIR[c.yong]}</b>的彩券行購買，身上帶點<b>${COLOR[c.yong]}</b>的物品；號碼可多留意尾數 <b>${tailOf(c.yong)}</b>。`);
+    const dir = m.qimen && t.qimen && t.qimen.sheng ? t.qimen.sheng.dir + '方' : DIR[c.yong];
+    if (m.bazi || m.wuxing || m.qimen) a.push(`建議到住處<b>${dir}</b>的彩券行購買，身上帶點<b>${COLOR[c.yong]}</b>的物品；號碼可多留意尾數 <b>${tailOf(c.yong)}</b>。`);
     return a.join('<br>');
+  }
+
+  function qmGrid(q, title) {
+    return `<div class="hint" style="margin-top:6px">${title}</div>
+      <div class="qm-grid">${q.cells.map((x) => x.gua === '中' ? `<div class="qm mid"><b>中宮</b><div>${x.di || ''}</div><div class="hint">${q.yy}遁${q.ju}局</div></div>`
+        : `<div class="qm ${x.door === '生門' ? 'sheng' : ''}"><div class="qm-top"><span>${x.god}</span><span>${x.gua}${x.num}</span></div>
+          <div class="qm-star">${x.star}</div><div class="qm-door ${F.GOOD_DOOR.includes(x.door) ? 'good' : ''}">${x.door}</div>
+          <div class="qm-gan">${x.tian}<small>／${x.di}</small></div><div class="qm-dir">${x.dir}</div></div>`).join('')}</div>`;
+  }
+  function secQimen(c, t) {
+    const q = t.qimen;
+    if (!q) return `<details class="sec"><summary>奇門遁甲</summary><p class="hint">奇門盤無法產生，請稍後再試。</p></details>`;
+    let h = `<details class="sec" open><summary>奇門遁甲</summary>
+      <dl class="kv" style="margin-top:6px"><dt>盤局</dt><dd>${q.jq}${q.yuan}・${q.yy}遁${q.ju}局（拆補法）</dd><dt>時辰</dt><dd>${q.day}日 ${q.time}時（${t.qimenHour}:00 起盤）</dd>
+      <dt>值符／值使</dt><dd>${q.zhifu}落${q.zfGong}宮／${q.zhishi}落${q.zsGong}宮</dd>
+      <dt>生門（財）</dt><dd class="good">${q.sheng ? `${q.sheng.gua}宮・${q.sheng.dir}方・${q.sheng.star}・${q.sheng.god}` : '—'}</dd>
+      <dt>戊（財星）</dt><dd>${q.wu ? `${q.wu.gua}宮・${q.wu.dir}方` : '—'}</dd></dl>
+      ${qmGrid(q, '推算日奇門盤（金框為生門）')}`;
+    if (c.qimen) h += qmGrid(c.qimen, '本命奇門盤（出生時辰）');
+    else h += `<div class="hint">未填出生時間，只排推算日奇門盤。</div>`;
+    return h + `<div class="hint">每宮由上而下：八神・卦位、九星、八門、天盤干／地盤干、方位。</div></details>`;
   }
 
   function secBazi(c) {
@@ -751,20 +1013,27 @@
       <p>三才配置：天${n.sancai.tian}・人${n.sancai.ren}・地${n.sancai.di}　<span class="${n.sancai.ok ? 'good' : 'mid'}">${n.sancai.ok ? '相生順暢，吉' : '略有相剋'}</span></p>
       <div class="hint">筆畫採康熙字典筆畫；數字字依字義計算（如「三」算 3 畫）。</div></details>`;
   }
-  function secHist(g, hist, note, m) {
-    const zero = !!g.digits;
-    const blk = g.digits ? hist.main : hist.main;
-    const hot = D.ranking(blk, 5), cold = D.ranking(blk, 5, true);
-    const longGap = Object.keys(blk.gap).map(Number).sort((a, b) => blk.gap[b] - blk.gap[a]).slice(0, 5);
-    const bl = (arr) => arr.map((r) => ball(two(r.n !== undefined ? r.n : r, zero), 'sm' + (zero ? ' gold' : ''))).join('');
-    return `<details class="sec" open><summary>歷史開獎參考</summary><div class="hint">${note}</div>
-      ${m.hot ? `<div class="label">最熱門</div><div class="balls">${bl(hot)}</div>` : ''}
-      ${m.cold ? `<div class="label">最冷門</div><div class="balls">${bl(cold)}</div><div class="label">最久未開出</div><div class="balls">${longGap.map((n) => `<span class="ball-count">${ball(two(n, zero), 'sm jade')}${blk.gap[n]}期</span>`).join('')}</div>` : ''}
-    </details>`;
-  }
-
   // ===== 啟動 =====
-  D.detect().then(() => { $('#demoBanner').hidden = D.getMode() !== 'demo'; });
+  D.detect().then(() => { $('#demoBanner').hidden = D.getMode() !== 'demo'; autoUpdate(); });
+  // 自動偵測新開獎：打開時、回到畫面時、每 10 分鐘檢查一次
+  let autoBusy = false;
+  async function autoUpdate() {
+    if (autoBusy) return; autoBusy = true;
+    try {
+      const news = await D.autoCheck();
+      if (news.length) {
+        toast('新開獎已更新：' + news.map((x) => G[x.game].name + ' 第' + x.rec.p + '期').join('、'));
+        markDirty('stats', 'records');
+        if (S.tab === 'records' || S.tab === 'stats') { dirty[S.tab] = false; render(S.tab); }
+      }
+    } catch (e) {} finally { autoBusy = false; }
+  }
+  setInterval(autoUpdate, 10 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoUpdate(); });
+  // 安裝成手機 App（加入主畫面後可離線開啟外框）
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|anthropic/.test(location.hostname)) {
+    try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+  }
   setTab(S.tab || 'fate', true);
   setTimeout(() => Art.rain(1600), 300);
 })();

@@ -239,3 +239,24 @@ textarea { width: 100%; background: rgba(0,0,0,.35); border: 1.5px solid var(--c
 .file-in { width: 100%; padding: 8px; background: rgba(0,0,0,.3); border: 1.5px dashed var(--gold-1); border-radius: 10px; }
 .iprev { max-width: 100%; max-height: 200px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--card-b); }
 @media (max-width: 520px) { .rec { grid-template-columns: 1fr; } .rec-meta b { display: inline; margin-right: 8px; } }
+.sub-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.sub-btns .btn { padding: 12px 8px; font-size: 16px; font-family: var(--serif); }
+.odds { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(0,0,0,.35); border: 1px dashed var(--gold-1); }
+.odds b { color: #fff3b0; font-size: 18px; margin: 0 4px; }
+.sign { font-family: var(--serif); font-weight: 900; font-size: 30px; color: #fff3b0; text-shadow: 0 0 12px rgba(255,200,60,.6); }
+.numgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+.numgrid.d10 { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.nb { min-height: 42px; border-radius: 50%; aspect-ratio: 1; border: 1.5px solid var(--card-b); background: rgba(0,0,0,.3); color: var(--ink); font-weight: 900; font-family: Georgia, serif; font-size: 15px; cursor: pointer; padding: 0; }
+.nb.on { background: radial-gradient(circle at 32% 28%, #ff8a80 0%, #e8202a 40%, #8c0a10 100%); border: 2px solid #f6c744; color: #fff; }
+.nb.gold.on { background: radial-gradient(circle at 32% 28%, #fffbe0 0%, #f6c744 45%, #9b6400 100%); color: #6a0a0c; }
+.ball.big { width: auto; min-width: 70px; height: 56px; border-radius: 28px; padding: 0 16px; font-size: 26px; }
+.qm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 6px 0 10px; }
+.qm { background: rgba(0,0,0,.32); border: 1px solid var(--card-b); border-radius: 8px; padding: 5px; font-size: 12px; text-align: center; line-height: 1.35; }
+.qm.sheng { border: 2px solid #fff3b0; box-shadow: 0 0 10px rgba(255,200,60,.5); background: rgba(120,70,0,.35); }
+.qm.mid { display: flex; flex-direction: column; justify-content: center; }
+.qm-top { display: flex; justify-content: space-between; color: var(--muted); }
+.qm-star { color: #ffe38a; }
+.qm-door { font-family: var(--serif); font-weight: 900; font-size: 15px; }
+.qm-gan { font-family: var(--serif); font-weight: 900; font-size: 18px; color: var(--gold-0); }
+.qm-gan small { font-size: 12px; color: var(--muted); }
+.qm-dir { color: var(--muted); }
